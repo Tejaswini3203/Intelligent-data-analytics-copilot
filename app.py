@@ -88,6 +88,54 @@ def get_datasets_data():
             "error": str(error)
         }
 
+
+
+def register_dataset_with_backend(df, filename):
+    """Register an uploaded dataset in the backend database."""
+
+    try:
+        file_type = os.path.splitext(filename)[1].replace(".", "").lower()
+        response = requests.post(
+            f"{API_BASE_URL}/frontend/datasets",
+            json={
+                "filename": filename,
+                "total_rows": int(len(df)),
+                "total_columns": int(len(df.columns)),
+                "file_type": file_type
+            },
+            timeout=30
+        )
+        response.raise_for_status()
+        return response.json().get("dataset_id")
+
+    except (requests.exceptions.RequestException, ValueError) as error:
+        st.warning(f"Could not save dataset to backend: {error}")
+        return None
+
+
+def record_backend_activity(dataset_id, analysis_type, description):
+    """Save a completed frontend analysis in the backend database."""
+
+    if not dataset_id:
+        return False
+
+    try:
+        response = requests.post(
+            f"{API_BASE_URL}/frontend/analysis",
+            json={
+                "dataset_id": int(dataset_id),
+                "analysis_type": analysis_type,
+                "description": description
+            },
+            timeout=30
+        )
+        response.raise_for_status()
+        return True
+
+    except (requests.exceptions.RequestException, ValueError) as error:
+        st.warning(f"Could not save {analysis_type} activity: {error}")
+        return False
+
 from modules.data_upload import (
     load_dataset,
     dataset_profile,
@@ -159,6 +207,7 @@ default_values = {
     "cleaning_summary": None,
     "chat_messages": [],
     "uploaded_file_name": None,
+    "backend_dataset_id": None,
     "sql_question": "",
     "sql_generated": None,
     "sql_result": None,
@@ -251,8 +300,20 @@ if uploaded_file is not None:
             st.session_state["anomaly_result"] = None
 
             st.session_state["uploaded_file_name"] = uploaded_file.name
+            st.session_state["backend_dataset_id"] = None
 
         st.session_state["dataset"] = df
+
+        # Register this upload once, then reuse its ID for analysis records.
+        if st.session_state["backend_dataset_id"] is None:
+            saved_dataset_id = register_dataset_with_backend(df, uploaded_file.name)
+            if saved_dataset_id is not None:
+                st.session_state["backend_dataset_id"] = saved_dataset_id
+                record_backend_activity(
+                    saved_dataset_id,
+                    "Exploratory Data Analysis",
+                    "Dataset profiling and exploratory visualizations were generated."
+                )
 
         st.success("Dataset uploaded successfully!")
 
@@ -537,6 +598,12 @@ if uploaded_file is not None:
                 st.session_state["cleaned_dataset"] = cleaned_df
                 st.session_state["cleaning_summary"] = cleaning_summary
 
+                record_backend_activity(
+                    st.session_state.get("backend_dataset_id"),
+                    "Data Cleaning",
+                    f"Data cleaning completed. Rows before: {len(df)}; rows after: {len(cleaned_df)}."
+                )
+
                 st.success("Dataset cleaned successfully!")
 
             except Exception as error:
@@ -673,6 +740,13 @@ if uploaded_file is not None:
 
                 st.markdown(answer)
 
+            if answer and "Unable to generate an AI response" not in str(answer):
+                record_backend_activity(
+                    st.session_state.get("backend_dataset_id"),
+                    "AI Assistant",
+                    f"AI answered the question: {user_question}"
+                )
+
             st.session_state["chat_messages"].append(
                 {
                     "role": "assistant",
@@ -762,6 +836,13 @@ if uploaded_file is not None:
 
                     st.session_state["sql_result"] = query_result
                     st.session_state["sql_execution_error"] = execution_error
+
+                    if execution_error is None and query_result is not None:
+                        record_backend_activity(
+                            st.session_state.get("backend_dataset_id"),
+                            "Natural Language SQL",
+                            f"Question: {sql_question} | SQL: {generated_sql}"
+                        )
 
         # Display SQL generation errors
 
@@ -911,6 +992,11 @@ if uploaded_file is not None:
                     else:
 
                         st.session_state["cluster_result"] = cluster_result
+                        record_backend_activity(
+                            st.session_state.get("backend_dataset_id"),
+                            "K-Means Clustering",
+                            f"K-Means clustering completed successfully with {selected_clusters} clusters."
+                        )
 
                         st.success(
                             "K-Means clustering completed successfully!"
@@ -1080,6 +1166,11 @@ if uploaded_file is not None:
                     else:
 
                         st.session_state["anomaly_result"] = anomaly_result
+                        record_backend_activity(
+                            st.session_state.get("backend_dataset_id"),
+                            "Anomaly Detection",
+                            f"Isolation Forest anomaly detection completed. Contamination: {contamination}."
+                        )
 
                         st.success(
                             "Anomaly detection completed successfully!"

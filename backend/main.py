@@ -225,6 +225,76 @@ def health_check():
 
 
 # ============================================================
+# STREAMLIT FRONTEND RECORDING APIs
+# ============================================================
+
+@app.post("/frontend/datasets")
+def register_frontend_dataset(payload: dict):
+    """Register dataset metadata sent by the Streamlit frontend."""
+
+    try:
+        filename = str(payload.get("filename", "")).strip()
+        if not filename:
+            raise HTTPException(status_code=400, detail="Filename is required.")
+
+        total_rows = int(payload.get("total_rows", 0))
+        total_columns = int(payload.get("total_columns", 0))
+        if total_rows < 0 or total_columns < 0:
+            raise HTTPException(status_code=400, detail="Dataset dimensions cannot be negative.")
+
+        file_type = str(payload.get("file_type", "")).strip().lower()
+        if not file_type:
+            file_type = os.path.splitext(filename)[1].replace(".", "").lower()
+
+        dataset_id = save_dataset_info(
+            filename=filename,
+            total_rows=total_rows,
+            total_columns=total_columns,
+            file_type=file_type
+        )
+
+        return {
+            "message": "Dataset registered successfully",
+            "dataset_id": dataset_id
+        }
+
+    except HTTPException:
+        raise
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=f"Dataset registration error: {str(error)}")
+
+
+@app.post("/frontend/analysis")
+def record_frontend_analysis(payload: dict):
+    """Record an analysis performed by the Streamlit frontend."""
+
+    try:
+        dataset_id = int(payload.get("dataset_id", 0))
+        analysis_type = str(payload.get("analysis_type", "")).strip()
+        description = str(payload.get("description", "")).strip()
+
+        if dataset_id <= 0:
+            raise HTTPException(status_code=400, detail="A valid dataset_id is required.")
+        if not analysis_type:
+            raise HTTPException(status_code=400, detail="Analysis type is required.")
+        if not description:
+            description = f"{analysis_type} completed successfully."
+
+        save_analysis_history(
+            dataset_id=dataset_id,
+            analysis_type=analysis_type,
+            description=description
+        )
+
+        return {"message": "Analysis activity recorded successfully"}
+
+    except HTTPException:
+        raise
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=f"Analysis recording error: {str(error)}")
+
+
+# ============================================================
 # DATASET PROFILE API
 # ============================================================
 
