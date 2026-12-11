@@ -1,50 +1,13 @@
-
 import duckdb
 import pandas as pd
 import os
 import re
-
-from pathlib import Path
-from dotenv import load_dotenv
-from google import genai
-
-
-# Load Gemini API key
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
-load_dotenv(
-    dotenv_path=PROJECT_ROOT / ".env",
-    override=False
-)
-
-
-def get_gemini_api_key():
-    """Read Gemini API key from Streamlit secrets or local .env."""
-
-    try:
-        import streamlit as st
-
-        api_key = st.secrets.get("GEMINI_API_KEY")
-
-        if api_key:
-            return str(api_key).strip()
-
-    except Exception:
-        pass
-
-    return os.getenv("GEMINI_API_KEY", "").strip()
-
-
 def generate_sql_query(df, question):
     """
-    Convert a natural-language question into SQL
-    using Gemini AI.
+    Convert natural-language questions into DuckDB SQL.
+    Uses Gemini first and predefined fallbacks if Gemini
+    is temporarily unavailable.
     """
-
-    api_key = get_gemini_api_key()
-
-    if not api_key:
-        return None, "Gemini API key not found. Check your .env file."
 
     if df is None or df.empty:
         return None, "Please upload a dataset first."
@@ -55,35 +18,101 @@ def generate_sql_query(df, question):
     if len(question) > 1000:
         return None, "Please keep your question under 1000 characters."
 
+    # Get actual dataset column names
+    columns = {str(col).lower(): str(col) for col in df.columns}
+
+    def find_column(name):
+        return columns.get(name.lower())
+
+    # Fallback SQL for common analytics questions
+    q = question.lower()
+
+    city_col = find_column("City")
+    spending_col = find_column("Spending")
+    customer_col = find_column("Customer")
+
+    if city_col and spending_col:
+        if "average" in q and "city" in q:
+            return (
+                f'SELECT "{city_col}", '
+                f'AVG("{spending_col}") AS average_spending '
+                f'FROM uploaded_data '
+                f'GROUP BY "{city_col}" '
+                f'ORDER BY average_spending DESC',
+                None
+            )
+
+        if ("total" in q or "sum" in q) and "city" in q:
+            return (
+                f'SELECT "{city_col}", '
+                f'SUM("{spending_col}") AS total_spending '
+                f'FROM uploaded_data '
+                f'GROUP BY "{city_col}" '
+                f'ORDER BY total_spending DESC',
+                None
+            )
+
+        if ("highest" in q or "maximum" in q) and "spending" in q:
+            return (
+                f'SELECT * FROM uploaded_data '
+                f'ORDER BY "{spending_col}" DESC LIMIT 1',
+                None
+            )
+
+        if ("lowest" in q or "minimum" in q) and "spending" in q:
+            return (
+                f'SELECT * FROM uploaded_data '
+                f'ORDER BY "{spending_col}" ASC LIMIT 1',
+                None
+            )
+
+    if city_col and customer_col:
+        if ("count" in q or "number" in q) and "city" in q:
+            return (
+                f'SELECT "{city_col}", '
+                f'COUNT("{customer_col}") AS customer_count '
+                f'FROM uploaded_data '
+                f'GROUP BY "{city_col}" '
+                f'ORDER BY customer_count DESC',
+                None
+            )
+
+    if "total" in q and ("record" in q or "row" in q):
+        return (
+            "SELECT COUNT(*) AS total_records FROM uploaded_data",
+            None
+        )
+
+    # Try Gemini for questions not covered by fallback rules
+    api_key = get_gemini_api_key()
+
+    if not api_key:
+        return None, (
+            "Gemini API key not found. Please configure "
+            "GEMINI_API_KEY in Streamlit Cloud Secrets."
+        )
+
     try:
         client = genai.Client(api_key=api_key)
 
-        columns = [
+        column_info = [
             f"{column}: {dtype}"
             for column, dtype in df.dtypes.items()
         ]
 
         prompt = f"""
-You are a SQL query generation assistant.
-
 Convert the user's question into one DuckDB SQL SELECT query.
 
-Dataset table name: uploaded_data
-
-Available columns and data types:
-{columns}
+Table name: uploaded_data
+Available columns and data types: {column_info}
 
 Rules:
-1. Generate only one SELECT query.
-2. Use only the columns listed above.
-3. Do not generate INSERT, UPDATE, DELETE, DROP,
-   ALTER, CREATE, or other modification statements.
-4. Do not use multiple SQL statements.
-5. Return only SQL code, without Markdown formatting.
-6. Do not invent column names.
+- Generate only one SELECT query.
+- Use only available columns.
+- Never generate modification statements.
+- Return SQL only, without Markdown.
 
-User question:
-{question}
+User question: {question}
 """
 
         response = client.models.generate_content(
@@ -91,9 +120,11 @@ User question:
             contents=prompt
         )
 
+        if not response.text:
+            return None, "Gemini returned an empty SQL response."
+
         sql_query = response.text.strip()
 
-        # Remove Markdown code fences if present
         sql_query = re.sub(
             r"^```(?:sql)?\s*|\s*```$",
             "",
@@ -101,7 +132,6 @@ User question:
             flags=re.IGNORECASE
         ).strip()
 
-        # Basic safety validation
         if not re.match(r"^SELECT\b", sql_query, re.IGNORECASE):
             return None, "Only SELECT queries are allowed."
 
@@ -117,18 +147,20 @@ User question:
         )
 
         if forbidden:
-            return None, "The generated query contains a restricted SQL operation."
+            return None, "Restricted SQL operation detected."
 
         return sql_query, None
 
     except Exception as error:
-        return None, f"SQL generation error: {str(error)}"
-
+        return None, (
+            "Gemini is temporarily unavailable, and this question "
+            "does not match the built-in SQL fallback patterns. "
+            f"Technical details: {str(error)}"
+        )
 
 def execute_sql_query(df, sql_query):
     """
-    Safely execute a read-only SELECT query
-    on the uploaded DataFrame using DuckDB.
+    Safely execute one SELECT query using DuckDB.
     """
 
     if df is None or df.empty:
@@ -136,6 +168,8 @@ def execute_sql_query(df, sql_query):
 
     if not sql_query or not sql_query.strip():
         return None, "Please enter a SQL query."
+
+    connection = None
 
     try:
         connection = duckdb.connect(database=":memory:")
@@ -145,7 +179,6 @@ def execute_sql_query(df, sql_query):
 
         connection.register("uploaded_data", df)
 
-        # Execute only one SELECT statement
         statements = [
             statement.strip()
             for statement in sql_query.strip().split(";")
@@ -153,20 +186,31 @@ def execute_sql_query(df, sql_query):
         ]
 
         if len(statements) != 1:
-            connection.close()
             return None, "Only one SQL statement is allowed."
 
         query = statements[0]
 
         if not re.match(r"^SELECT\b", query, re.IGNORECASE):
-            connection.close()
             return None, "Only SELECT queries are allowed."
 
-        result = connection.execute(query).fetchdf()
+        forbidden = re.search(
+            r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|"
+            r"TRUNCATE|COPY|ATTACH|DETACH|INSTALL|LOAD|"
+            r"EXPORT|IMPORT|CALL|PRAGMA|SET|RESET)\b",
+            query,
+            re.IGNORECASE
+        )
 
-        connection.close()
+        if forbidden:
+            return None, "Restricted SQL operation detected."
+
+        result = connection.execute(query).fetchdf()
 
         return result, None
 
     except Exception as error:
         return None, f"SQL execution error: {str(error)}"
+
+    finally:
+        if connection is not None:
+            connection.close()
