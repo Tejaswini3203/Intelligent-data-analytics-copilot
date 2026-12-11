@@ -9,7 +9,7 @@ from google import genai
 
 
 # ==================================================
-# 1. LOAD ENVIRONMENT VARIABLES
+# 1. LOAD ENVIRONMENT VARIABLES AND STREAMLIT SECRETS
 # ==================================================
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -17,8 +17,30 @@ ENV_FILE = PROJECT_ROOT / ".env"
 
 load_dotenv(
     dotenv_path=ENV_FILE,
-    override=True
+    override=False
 )
+
+
+def get_gemini_api_key():
+    """
+    Read the Gemini API key from Streamlit Cloud secrets
+    or the local .env file.
+    """
+
+    # First, check Streamlit Cloud secrets
+    try:
+        import streamlit as st
+
+        api_key = st.secrets.get("GEMINI_API_KEY")
+
+        if api_key:
+            return str(api_key).strip()
+
+    except Exception:
+        pass
+
+    # Otherwise, use the local environment variable
+    return os.getenv("GEMINI_API_KEY", "").strip()
 
 
 # ==================================================
@@ -131,7 +153,7 @@ def ask_ai_about_dataset(df, question):
     """
 
     # Check API key
-    api_key = os.getenv("GEMINI_API_KEY")
+    api_key = get_gemini_api_key()
 
     if not api_key:
 
@@ -228,7 +250,7 @@ def check_gemini_api():
     Never return or display the actual key.
     """
 
-    api_key = os.getenv("GEMINI_API_KEY")
+    api_key = get_gemini_api_key()
 
     return {
         "env_file_exists": ENV_FILE.is_file(),
