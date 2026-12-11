@@ -7,7 +7,7 @@ import streamlit as st
 import requests
 
 # FastAPI backend URL
-API_BASE_URL = "http://127.0.0.1:8000"
+API_BASE_URL = "https://intelligent-data-analytics-copilot.onrender.com"
 
 
 # ============================================================
