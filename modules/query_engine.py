@@ -11,7 +11,28 @@ from google import genai
 
 # Load Gemini API key
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=True)
+
+load_dotenv(
+    dotenv_path=PROJECT_ROOT / ".env",
+    override=False
+)
+
+
+def get_gemini_api_key():
+    """Read Gemini API key from Streamlit secrets or local .env."""
+
+    try:
+        import streamlit as st
+
+        api_key = st.secrets.get("GEMINI_API_KEY")
+
+        if api_key:
+            return str(api_key).strip()
+
+    except Exception:
+        pass
+
+    return os.getenv("GEMINI_API_KEY", "").strip()
 
 
 def generate_sql_query(df, question):
@@ -20,7 +41,7 @@ def generate_sql_query(df, question):
     using Gemini AI.
     """
 
-    api_key = os.getenv("GEMINI_API_KEY")
+    api_key = get_gemini_api_key()
 
     if not api_key:
         return None, "Gemini API key not found. Check your .env file."
