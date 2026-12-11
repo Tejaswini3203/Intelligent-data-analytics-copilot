@@ -1,0 +1,29 @@
+
+# Environment variables and secret keys
+.env
+.env.*
+
+# Python virtual environment
+venv/
+.venv/
+
+# Python cache files
+__pycache__/
+*.py[cod]
+
+# Streamlit configuration
+.streamlit/secrets.toml
+
+# Generated reports
+reports/*.pdf
+
+# Local SQLite database
+database/*.db
+
+# Temporary uploaded data
+data/uploads/*
+!data/uploads/.gitkeep
+
+# Operating system files
+.DS_Store
+Thumbs.db
